@@ -79,7 +79,7 @@ button{cursor:pointer}
 .seg button{border:0;background:transparent;color:var(--mut);padding:8px 14px;border-radius:10px;font-weight:600;min-height:40px}
 .seg button.on{background:var(--acc);color:#fff}
 .sect-h{display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
-input[type=text],input[type=password],input[type=number],input[type=date],input[type=search],select,textarea{width:100%;min-height:46px;padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:var(--bg2);font-size:16px;color:var(--ink)}
+input[type=text],input[type=password],input[type=email],input[type=number],input[type=date],input[type=search],select,textarea{width:100%;min-height:46px;padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:var(--bg2);font-size:16px;color:var(--ink)}
 textarea{min-height:96px;resize:vertical}
 label.f{display:block;font-size:14px;font-weight:600;color:var(--mut);margin-bottom:6px}
 .check{width:22px;height:22px;accent-color:var(--acc)}
@@ -525,11 +525,12 @@ footer{border-top:1px solid var(--line);padding:22px 0;color:var(--dim);font-siz
 .sync-st.local{border-color:rgba(255,207,90,.35);background:rgba(255,207,90,.06)}.sync-st.local .dot{background:#ffcf5a}
 .sync-st.err{border-color:rgba(255,90,110,.4)}.sync-st.err .dot{background:#ff5a6e}
 @keyframes skp{to{opacity:.35}}
-.bk-btns{display:flex;gap:8px;flex-wrap:wrap}
+.bk-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .bk-panel{margin-top:14px;padding:14px;border-radius:14px;border:1px solid var(--line);display:grid;gap:10px}
 .bk-panel textarea{width:100%;font-family:ui-monospace,monospace;font-size:12px;word-break:break-all}
 .bk-panel .row{display:flex;gap:8px;flex-wrap:wrap}.bk-panel p{margin:0}
 .bk-err{color:#ff7a8a}
+.acct-form{gap:12px}.acct-form .f{display:block;margin-bottom:4px}
 .ai-steps{margin:0;padding-left:20px;display:grid;gap:4px;color:var(--mut)}
 #ai-key{width:100%}
 </style>
@@ -680,6 +681,8 @@ footer{border-top:1px solid var(--line);padding:22px 0;color:var(--dim);font-siz
 <script src="js/data.js"></script>
 <script src="js/plans.js"></script>
 <script src="js/ai.js"></script>
+<script src="js/config.js"></script>
+<script src="js/cloud.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

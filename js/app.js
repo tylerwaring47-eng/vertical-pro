@@ -64,45 +64,92 @@
   const heroAnim = () => { if (P.builtin) return 'approach'; const all = DAYS.flatMap(d => d.items.map(i => i.id)).filter(id => EX[id]); return all.find(id => ['jump', 'power', 'speed'].includes(EX[id].cat)) || all[0] || 'approach'; };
   applyPlan();
 
-  /* optional account sync when opened inside Claude */
+  /* account sync: through Claude when opened from the Claude link, otherwise through
+     the optional Supabase account (js/config.js). Newest change wins. */
   let rdoc = null, rtimer = 0, rbusy = Promise.resolve();
-  /* mode: checking (looking for a Claude account) | account | local */
   const inClaudeFrame = !!(window.claude && typeof claude.use === 'function');
-  const SYNC = { mode: (window.claude && typeof claude.use === 'function') ? 'checking' : 'local', status: 'idle', at: 0 };
+  const cloudOn = !inClaudeFrame && !!(window.VPCloud && VPCloud.configured);
+  /* mode: checking | account | local; via: claude | cloud */
+  const SYNC = { mode: inClaudeFrame || cloudOn ? 'checking' : 'local', via: inClaudeFrame ? 'claude' : 'cloud', status: 'idle', at: 0, user: null, choice: null };
   function syncLine() {
+    const acct = SYNC.via === 'claude' ? 'your Claude account' : 'your VERTICAL PRO account';
     if (SYNC.mode === 'checking') return { cls: 'wait', t: 'Checking your account…', s: 'Progress is saved on this device.' };
-    if (SYNC.mode === 'local') return { cls: 'local', t: 'Saved on this device only', s: inClaudeFrame ? 'Sign in to Claude to sync across devices, or keep a backup below.' : 'Your progress lives in this phone\u2019s browser. Copy a backup code now and then, and use it to move to a new phone.' };
-    if (SYNC.status === 'saving') return { cls: 'wait', t: 'Saving to your account…', s: 'Signed in with Claude. Your progress follows you to any device.' };
+    if (SYNC.choice) return { cls: 'local', t: 'Choose which progress to keep', s: 'This device and your account both have progress. Pick one below.' };
+    if (SYNC.mode === 'local') return { cls: 'local', t: 'Saved on this device only', s: inClaudeFrame ? 'Sign in to Claude to sync across devices, or keep a backup below.' : cloudOn ? 'Log in or create a free account below to sync your progress across devices.' : 'Your progress lives in this phone\u2019s browser. Copy a backup code now and then, and use it to move to a new phone.' };
+    if (SYNC.status === 'saving') return { cls: 'wait', t: 'Saving to ' + acct + '…', s: 'Your progress follows you to any device.' };
     if (SYNC.status === 'error') return { cls: 'err', t: 'Couldn\u2019t reach your account', s: 'Your progress is still saved on this device. It will sync the next time you make a change while online.' };
-    return { cls: 'ok', t: 'Signed in · progress saved to your account', s: (SYNC.at ? 'Last synced at ' + new Date(SYNC.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '. ' : '') + 'Open the same link on any device while signed in to Claude to pick up where you left off.' };
+    const who = SYNC.via === 'cloud' && SYNC.user ? 'Signed in as ' + SYNC.user.email : 'Signed in';
+    return { cls: 'ok', t: who + ' · progress synced', s: (SYNC.at ? 'Last synced at ' + new Date(SYNC.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '. ' : '') + (SYNC.via === 'claude' ? 'Open the same link on any device while signed in to Claude to pick up where you left off.' : 'Log in with the same email on any device to pick up where you left off.') };
   }
   function paintSync() {
     const L = syncLine();
     document.querySelectorAll('[data-sync]').forEach(el => { el.className = 'sync-st ' + L.cls; el.querySelector('b').textContent = L.t; const sm = el.querySelector('small'); if (sm) sm.textContent = L.s; });
-    const n = $('#sync-note'); if (n) n.textContent = SYNC.mode === 'account' ? ' and synced to your Claude account' : '';
+    const n = $('#sync-note'); if (n) n.textContent = SYNC.mode === 'account' ? ' and synced to ' + (SYNC.via === 'claude' ? 'your Claude account' : 'your account') : '';
   }
-  function pushRemote() {
+  function pushRemote(now) {
     if (!rdoc) return; clearTimeout(rtimer);
     SYNC.status = 'saving'; paintSync();
-    rtimer = setTimeout(() => { const body = { json: JSON.stringify(S), updated: S.updated }; rbusy = rbusy.then(() => rdoc.set(body)).then(() => { SYNC.status = 'saved'; SYNC.at = Date.now(); paintSync(); }).catch(() => { SYNC.status = 'error'; paintSync(); }); }, 900);
+    rtimer = setTimeout(() => { const snap = JSON.parse(JSON.stringify(S)); rbusy = rbusy.then(() => rdoc.set(snap)).then(() => { SYNC.status = 'saved'; SYNC.at = Date.now(); paintSync(); }).catch(() => { SYNC.status = 'error'; paintSync(); }); }, now ? 0 : 900);
   }
+  function takeRemote(j) {
+    S = fix(Object.assign(def(), j)); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { }
+    if (typeof refresh === 'function') { try { applyPlan(); calInit(); } catch (e) { } refresh(); }
+  }
+  const hasProgress = st => !!st && (Object.keys(st.done || {}).length > 0 || Object.keys(st.plans || {}).length > 0 || (st.tests || []).length > 0 || Object.values(st.store || {}).some(x => x && Object.keys(x.done || {}).length));
   (async () => {
+    if (!inClaudeFrame) return;
     try {
-      if (!window.claude || typeof claude.use !== 'function') { SYNC.mode = 'local'; return; }
       const db = await claude.use('db'), user = await claude.use('user');
       if (!db || !user) { SYNC.mode = 'local'; paintSync(); return; }
       const id = await user.id(); if (!id) { SYNC.mode = 'local'; paintSync(); return; }
       const doc = db.doc('data/users/' + id + '/state');
       const snap = await doc.get();
-      rdoc = doc;
+      rdoc = { set: st => doc.set({ json: JSON.stringify(st), updated: st.updated }) };
       if (snap.exists) {
         let j = null; try { j = JSON.parse(snap.data().json || 'null'); } catch (e) { }
-        if (j && j.v === 1 && (j.updated || 0) > (S.updated || 0)) { S = fix(Object.assign(def(), j)); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } refresh(); }
+        if (j && j.v === 1 && (j.updated || 0) > (S.updated || 0)) takeRemote(j);
         else if ((S.updated || 0) > ((j && j.updated) || 0)) pushRemote();
       } else if (!(snap.metadata && snap.metadata.fromCache) && S.updated) pushRemote();
       SYNC.mode = 'account'; if (SYNC.status === 'idle') { SYNC.status = 'saved'; SYNC.at = Date.now(); } paintSync();
     } catch (e) { rdoc = null; SYNC.mode = 'local'; paintSync(); }
   })();
+  /* Supabase account (hosted copy) */
+  const CLOUD_LINK = 'vpro.cloud';
+  async function cloudLink(user) {
+    SYNC.user = user; SYNC.mode = 'checking'; paintSync();
+    let remote;
+    try { remote = await VPCloud.load(user.id); } catch (e) { SYNC.mode = 'account'; SYNC.status = 'error'; rdoc = null; paintSync(); return; }
+    let linked = ''; try { linked = localStorage.getItem(CLOUD_LINK) || ''; } catch (e) { }
+    const rj = remote && remote.data && remote.data.v === 1 ? remote.data : null;
+    rdoc = null;
+    if (rj && linked !== user.id && hasProgress(S) && hasProgress(rj)) {
+      // first sign-in on a device that already has its own progress: let the athlete choose
+      SYNC.choice = { remote: rj, rDone: workoutsDone(rj), lDone: workoutsDone(S), rWhen: remote.updated };
+      SYNC.mode = 'local'; paintSync(); if (view === 'dashboard') renderDash(); return;
+    }
+    finishLink(user, rj && (linked !== user.id ? !hasProgress(S) || (rj.updated || 0) > (S.updated || 0) : (rj.updated || 0) > (S.updated || 0)) ? rj : null, !rj || (S.updated || 0) > (rj.updated || 0));
+  }
+  function finishLink(user, take, push) {
+    SYNC.choice = null;
+    try { localStorage.setItem(CLOUD_LINK, user.id); } catch (e) { }
+    rdoc = { set: st => VPCloud.save(user.id, st) };
+    SYNC.mode = 'account'; SYNC.status = 'saved'; SYNC.at = Date.now();
+    if (take) takeRemote(take); else if (push) { if (!S.updated) S.updated = Date.now(); pushRemote(true); }
+    paintSync(); if (view === 'dashboard') renderDash();
+  }
+  if (cloudOn) {
+    VPCloud.onAuth((ev, user) => {
+      if (ev === 'PASSWORD_RECOVERY') { acct.mode = 'newpw'; acct.err = ''; if (view === 'dashboard') renderDash(); return; }
+      if (ev === 'SIGNED_OUT') { rdoc = null; SYNC.user = null; SYNC.mode = 'local'; SYNC.choice = null; paintSync(); if (view === 'dashboard') renderDash(); }
+    });
+    const toLocal = () => { SYNC.mode = 'local'; paintSync(); if (view === 'dashboard') renderDash(); };
+    VPCloud.init().then(u => { if (u) cloudLink(u); else toLocal(); }).catch(toLocal);
+    // pick up changes made on another device when the app comes back to the front
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState !== 'visible' || SYNC.mode !== 'account' || !SYNC.user || SYNC.status === 'saving') return;
+      try { const r = await VPCloud.load(SYNC.user.id); if (r && r.data && r.data.v === 1 && (r.data.updated || 0) > (S.updated || 0)) { takeRemote(r.data); toast('Synced changes from your other device'); } } catch (e) { }
+    });
+  }
 
   /* ---------------- program ---------------- */
   const startD = () => parse(S.start);
@@ -373,6 +420,51 @@
   });
 
   /* ---------------- save, sync and backup ---------------- */
+  var acct = { mode: 'login', busy: false, err: '', msg: '', email: '' };
+  function acctPanel() {
+    if (!cloudOn) return '';
+    const busy = acct.busy ? ' disabled' : '';
+    if (SYNC.choice) { const c = SYNC.choice; return `<div class="bk-panel"><p><b>Which progress do you want to keep?</b></p><p class="small mut">Your account has ${c.rDone} workout${c.rDone === 1 ? '' : 's'} completed${c.rWhen ? ' (last saved ' + esc(fmt(new Date(c.rWhen), { month: 'short', day: 'numeric' })) + ')' : ''}. This device has ${c.lDone}.</p><div class="row"><button type="button" class="btn sm pri" data-act="acct-useremote">Use my account's progress</button><button type="button" class="btn sm" data-act="acct-uselocal" id="acct-uselocal">Keep this device's progress</button></div><p class="small mut">The one you don't pick is replaced. Copy a backup code first if you want to keep both.</p></div>`; }
+    if (acct.mode === 'newpw') return `<div class="bk-panel"><label class="f" for="acct-newpw">Choose a new password</label><input type="password" id="acct-newpw" autocomplete="new-password" minlength="6"><div class="row"><button type="button" class="btn sm pri" data-act="acct-setpw"${busy}>Save new password</button></div>${acct.err ? `<p class="small bk-err" role="alert">${esc(acct.err)}</p>` : ''}</div>`;
+    if (SYNC.mode === 'account' && SYNC.user) return `<div class="row bk-btns"><button type="button" class="btn sm" data-act="acct-syncnow">Sync now</button><button type="button" class="btn sm ghost" data-act="acct-logout" id="acct-logout">Log out</button></div>${acct.msg ? `<p class="small mut">${esc(acct.msg)}</p>` : ''}`;
+    if (SYNC.mode === 'checking') return '';
+    const forgot = acct.mode === 'forgot';
+    return `<form class="bk-panel acct-form" id="acct-form" novalidate><p><b>${forgot ? 'Reset your password' : 'Sync across your devices'}</b></p>
+      <div><label class="f" for="acct-email">Email</label><input type="email" id="acct-email" autocomplete="email" inputmode="email" value="${esc(acct.email)}" placeholder="you@example.com"></div>
+      ${forgot ? '' : `<div><label class="f" for="acct-pw">Password</label><input type="password" id="acct-pw" autocomplete="current-password" placeholder="At least 6 characters"></div>`}
+      <div class="row">${forgot ? `<button type="button" class="btn sm pri" data-act="acct-sendreset"${busy}>Email me a reset link</button><button type="button" class="btn sm ghost" data-act="acct-back">Back to log in</button>`
+        : `<button type="submit" class="btn sm pri" data-act="acct-login"${busy}>${acct.busy ? 'Please wait…' : 'Log in'}</button><button type="button" class="btn sm" data-act="acct-signup"${busy}>Create account</button><button type="button" class="btn sm ghost" data-act="acct-forgot">Forgot password?</button>`}</div>
+      ${acct.err ? `<p class="small bk-err" role="alert">${esc(acct.err)}</p>` : ''}${acct.msg ? `<p class="small ob-note">${esc(acct.msg)}</p>` : ''}
+      ${forgot ? '' : '<p class="small mut">Free. Your progress is saved to your account and you can log in on any phone or computer.</p>'}</form>`;
+  }
+  document.addEventListener('submit', e => { if (e.target.id === 'acct-form') { e.preventDefault(); const b = $('[data-act="acct-login"]'); if (b) b.click(); } });
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-act^="acct-"]'); if (!b || !cloudOn) return;
+    const a = b.dataset.act; if (b.type === 'submit') e.preventDefault();
+    const em = $('#acct-email'), pw = $('#acct-pw');
+    const email = em ? em.value.trim() : acct.email, pass = pw ? pw.value : '';
+    if (em) acct.email = email;
+    const run = async (fn) => { acct.busy = true; acct.err = ''; acct.msg = ''; renderDash(); try { await fn(); } catch (er) { acct.err = VPCloud.friendly(er); } acct.busy = false; renderDash(); };
+    if (a === 'acct-forgot') { acct.mode = 'forgot'; acct.err = acct.msg = ''; renderDash(); return; }
+    if (a === 'acct-back') { acct.mode = 'login'; acct.err = acct.msg = ''; renderDash(); return; }
+    if ((a === 'acct-login' || a === 'acct-signup' || a === 'acct-sendreset') && !/^\S+@\S+\.\S+$/.test(email)) { acct.err = 'Enter your email address.'; renderDash(); return; }
+    if ((a === 'acct-login' || a === 'acct-signup') && pass.length < 6) { acct.err = 'Enter a password with at least 6 characters.'; renderDash(); return; }
+    if (a === 'acct-login') return run(async () => { const u = await VPCloud.signIn(email, pass); toast('Logged in'); await cloudLink(u); });
+    if (a === 'acct-signup') return run(async () => { const r = await VPCloud.signUp(email, pass); if (r.user) { toast('Account created'); await cloudLink(r.user); } else { acct.msg = 'Check your email and tap the confirmation link, then come back and log in.'; } });
+    if (a === 'acct-sendreset') return run(async () => { await VPCloud.resetPassword(email); acct.msg = 'If that email has an account, a reset link is on its way. Open it on this device.'; });
+    if (a === 'acct-setpw') { const np = ($('#acct-newpw') || {}).value || ''; if (np.length < 6) { acct.err = 'Use at least 6 characters.'; renderDash(); return; } return run(async () => { await VPCloud.setPassword(np); acct.mode = 'login'; toast('Password changed'); const u = await VPCloud.init(); if (u) await cloudLink(u); }); }
+    if (a === 'acct-syncnow') { if (!SYNC.user) return; return run(async () => { const r = await VPCloud.load(SYNC.user.id); if (r && r.data && r.data.v === 1 && (r.data.updated || 0) > (S.updated || 0)) { takeRemote(r.data); acct.msg = 'Pulled the latest progress from your account.'; } else { await VPCloud.save(SYNC.user.id, JSON.parse(JSON.stringify(S))); SYNC.at = Date.now(); SYNC.status = 'saved'; acct.msg = 'Everything is up to date.'; } }); }
+    if (a === 'acct-logout') {
+      if (confirmT !== 'logout') { confirmT = 'logout'; b.textContent = 'Tap again to log out'; setTimeout(() => { if (confirmT === 'logout') { confirmT = null; if (b.isConnected) b.textContent = 'Log out'; } }, 3500); return; }
+      confirmT = null; clearTimeout(rtimer);
+      return run(async () => { await VPCloud.signOut(); try { localStorage.removeItem(CLOUD_LINK); } catch (er) { } rdoc = null; SYNC.user = null; SYNC.mode = 'local'; acct.mode = 'login'; toast('Logged out. Your progress stays on this device.'); });
+    }
+    if (a === 'acct-useremote' && SYNC.choice) { finishLink(SYNC.user, SYNC.choice.remote, false); toast('Using your account\u2019s progress'); return; }
+    if (a === 'acct-uselocal' && SYNC.choice) {
+      if (confirmT !== 'uselocal') { confirmT = 'uselocal'; b.textContent = 'Tap again to replace your account\u2019s progress'; setTimeout(() => { if (confirmT === 'uselocal') { confirmT = null; if (b.isConnected) b.textContent = 'Keep this device\u2019s progress'; } }, 3500); return; }
+      confirmT = null; S.updated = Date.now(); persist(); finishLink(SYNC.user, null, true); toast('This device\u2019s progress is now in your account'); return;
+    }
+  });
   let bk = { open: '', code: '', pending: null, err: '' };
   function workoutsDone(st) { return Object.keys(st.done || {}).length + Object.values(st.store || {}).reduce((n, x) => n + Object.keys((x && x.done) || {}).length, 0); }
   function syncCard() {
@@ -381,8 +473,9 @@
     if (bk.open === 'code') panel = `<div class="bk-panel"><label class="f" for="bk-code">Your backup code</label><textarea id="bk-code" readonly rows="4">${esc(bk.code)}</textarea><p class="small mut">${esc(bk.msg || '')} Keep it somewhere safe, like a note or an email to yourself. Paste it into Restore on any device.</p><div class="row"><button type="button" class="btn sm" data-act="bk-copy">Copy again</button><button type="button" class="btn sm ghost" data-act="bk-close">Done</button></div></div>`;
     if (bk.open === 'restore') panel = `<div class="bk-panel">${pd ? `<p><b>Backup from ${esc(pd.when)}</b></p><p class="small mut">${pd.plans} training plan${pd.plans === 1 ? '' : 's'} · ${pd.done} workout${pd.done === 1 ? '' : 's'} completed · ${pd.tests} test${pd.tests === 1 ? '' : 's'}${pd.name ? ' · ' + esc(pd.name) : ''}</p><p class="small">Restoring replaces the progress on this device${SYNC.mode === 'account' ? ' and in your account' : ''} with this backup.</p><div class="row"><button type="button" class="btn sm pri" data-act="bk-apply" id="bk-apply">Restore this backup</button><button type="button" class="btn sm ghost" data-act="bk-close">Cancel</button></div>`
       : `<label class="f" for="bk-in">Paste a backup code</label><textarea id="bk-in" rows="3" placeholder="VP1:…"></textarea><div class="row"><button type="button" class="btn sm pri" data-act="bk-check">Check code</button><label class="btn sm">Choose a backup file<input type="file" id="bk-file" accept=".json,application/json,text/plain" hidden></label><button type="button" class="btn sm ghost" data-act="bk-close">Cancel</button></div>`}${bk.err ? `<p class="small bk-err" role="alert">${esc(bk.err)}</p>` : ''}</div>`;
-    return `<div class="card" id="sync-card"><div class="sect-h"><div><h3>Save and sync</h3><p class="small mut">Every tap saves automatically. Nothing to press.</p></div></div>
+    return `<div class="card" id="sync-card"><div class="sect-h"><div><h3>Save and sync</h3><p class="small mut">Every tap saves automatically${SYNC.mode === 'account' ? ' and syncs to your account' : ''}. Nothing to press.</p></div></div>
       <div class="sync-st ${L.cls}" data-sync><span class="dot" aria-hidden="true"></span><div><b>${esc(L.t)}</b><small>${esc(L.s)}</small></div></div>
+      ${acctPanel()}
       <div class="row bk-btns"><button type="button" class="btn sm" data-act="bk-file">Download backup file</button><button type="button" class="btn sm" data-act="bk-code">Copy backup code</button><button type="button" class="btn sm ghost" data-act="bk-restore">Restore from backup</button></div>
       ${panel}</div>`;
   }

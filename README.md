@@ -14,7 +14,7 @@ After the first visit it works offline.
 These run on Claude. To turn them on, open **AI coach** on the dashboard and paste your own Anthropic API key (from console.anthropic.com → API keys, after adding a little credit under Billing). The key is stored only in your phone's browser. It is never in backups and is only sent to Anthropic. A coach question costs about 1–3 cents; building a plan about 5–15 cents. Without a key, plans come from the built-in plan builder and everything else still works.
 
 ## Your progress
-Progress is saved in the browser on the device you use. To move it to another phone, or to keep a copy, go to the dashboard and use **Save and sync → Copy backup code**, then **Restore from backup** on the other device.
+Progress saves automatically in the browser on the device you use. With account sync turned on (see [SUPABASE_SETUP.md](SUPABASE_SETUP.md)), you can create a free account under **Save and sync** on the dashboard and log in on any device to see the same progress. You can also copy a backup code there and restore it on another device.
 
 ## Files
 Plain HTML, CSS and JavaScript with no build step: `index.html`, `js/`, `icons/`, `manifest.webmanifest`, and `sw.js` (offline support).
