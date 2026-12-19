@@ -67,10 +67,11 @@
   /* optional account sync when opened inside Claude */
   let rdoc = null, rtimer = 0, rbusy = Promise.resolve();
   /* mode: checking (looking for a Claude account) | account | local */
+  const inClaudeFrame = !!(window.claude && typeof claude.use === 'function');
   const SYNC = { mode: (window.claude && typeof claude.use === 'function') ? 'checking' : 'local', status: 'idle', at: 0 };
   function syncLine() {
     if (SYNC.mode === 'checking') return { cls: 'wait', t: 'Checking your account…', s: 'Progress is saved on this device.' };
-    if (SYNC.mode === 'local') return { cls: 'local', t: 'Saved on this device only', s: 'Open VERTICAL PRO from your Claude link while signed in to sync across devices, or keep a backup below.' };
+    if (SYNC.mode === 'local') return { cls: 'local', t: 'Saved on this device only', s: inClaudeFrame ? 'Sign in to Claude to sync across devices, or keep a backup below.' : 'Your progress lives in this phone\u2019s browser. Copy a backup code now and then, and use it to move to a new phone.' };
     if (SYNC.status === 'saving') return { cls: 'wait', t: 'Saving to your account…', s: 'Signed in with Claude. Your progress follows you to any device.' };
     if (SYNC.status === 'error') return { cls: 'err', t: 'Couldn\u2019t reach your account', s: 'Your progress is still saved on this device. It will sync the next time you make a change while online.' };
     return { cls: 'ok', t: 'Signed in · progress saved to your account', s: (SYNC.at ? 'Last synced at ' + new Date(SYNC.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '. ' : '') + 'Open the same link on any device while signed in to Claude to pick up where you left off.' };
@@ -334,6 +335,43 @@
       <div class="sk-best"><span class="k">Best streak</span><span class="v">${k.best}</span><span class="small mut">One day late still counts. Miss two in a row and it resets</span></div>
     </div>`;
   }
+  /* ---------------- AI coach setup outside Claude ---------------- */
+  let aiUI = { open: false, busy: false, err: '', ok: '' };
+  function aiCard() {
+    if (inClaude || !window.VPAI) return '';
+    const has = VPAI.hasKey(), on = has && coachState === 'on';
+    const form = `<div class="bk-panel"><label class="f" for="ai-key">Anthropic API key</label><input type="password" id="ai-key" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+      <ol class="small ai-steps"><li>Go to <b>console.anthropic.com</b> on your phone or computer and sign in (or make a free account).</li><li>Add a little credit under <b>Billing</b>. A coach question costs about 1–3 cents; building a plan about 5–15 cents.</li><li>Open <b>API keys</b>, tap <b>Create key</b>, copy it, and paste it above.</li></ol>
+      <p class="small mut">The key stays only on this device. It is never put in backups or sent anywhere except Anthropic. Anyone who uses this phone's browser can use it, so remove it if you lend the phone out.</p>
+      <div class="row"><button type="button" class="btn sm pri" data-act="ai-save"${aiUI.busy ? ' disabled' : ''}>${aiUI.busy ? 'Checking…' : 'Save and test key'}</button><a class="btn sm" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Open Anthropic console</a>${has ? '<button type="button" class="btn sm ghost" data-act="ai-cancel">Cancel</button>' : ''}</div>
+      ${aiUI.err ? `<p class="small bk-err" role="alert">${esc(aiUI.err)}</p>` : ''}</div>`;
+    return `<div class="card" id="ai-card"><div class="sect-h"><div><h3>AI coach</h3><p class="small mut">Ask Coach chat and AI-designed training plans</p></div></div>
+      <div class="sync-st ${on ? 'ok' : has ? 'wait' : 'local'}"><span class="dot" aria-hidden="true"></span><div><b>${on ? 'AI coach is on' : has ? 'Connecting…' : 'AI coach is off on this device'}</b><small>${on ? 'Using your Anthropic API key, saved on this device only.' + (aiUI.ok ? ' ' + aiUI.ok : '') : has ? 'Loading the AI connection.' : 'Add your own Anthropic API key to use the coach and AI plan design here.'}</small></div></div>
+      ${!has || aiUI.open ? form : `<div class="row bk-btns"><button type="button" class="btn sm pri" data-act="co-open">Ask Coach</button><button type="button" class="btn sm" data-act="ai-change">Change key</button><button type="button" class="btn sm ghost" data-act="ai-remove" id="ai-remove">Remove key</button></div>`}</div>`;
+  }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-act^="ai-"],[data-act="co-open"]'); if (!b) return;
+    const a = b.dataset.act;
+    if (a === 'co-open') { openCoach(null); return; }
+    if (a === 'ai-setup') { closeCoach(); aiUI = { open: true, busy: false, err: '', ok: '' }; location.hash = '#dashboard'; route(); setTimeout(() => { const c = $('#ai-card'); if (c) { c.scrollIntoView({ block: 'center' }); const i = $('#ai-key'); if (i) i.focus(); } }, 60); return; }
+    if (a === 'ai-change') { aiUI = { open: true, busy: false, err: '', ok: '' }; renderDash(); const i = $('#ai-key'); if (i) i.focus(); return; }
+    if (a === 'ai-cancel') { aiUI = { open: false, busy: false, err: '', ok: '' }; renderDash(); return; }
+    if (a === 'ai-remove') {
+      if (confirmT !== 'ai') { confirmT = 'ai'; b.textContent = 'Tap again to remove'; setTimeout(() => { if (confirmT === 'ai') { confirmT = null; if (b.isConnected) b.textContent = 'Remove key'; } }, 3500); return; }
+      confirmT = null; VPAI.clearKey(); aiUI = { open: false, busy: false, err: '', ok: '' }; toast('API key removed from this device'); connectAI(); return;
+    }
+    if (a === 'ai-save') {
+      const inp = $('#ai-key'), k = ((inp && inp.value) || '').trim();
+      if (!k) { aiUI.err = 'Paste your API key first.'; renderDash(); return; }
+      if (!VPAI.looksLikeKey(k)) { aiUI.err = 'That doesn’t look like an Anthropic API key. It should start with sk-ant-.'; renderDash(); return; }
+      aiUI.busy = true; aiUI.err = ''; renderDash();
+      const r = await VPAI.test(k);
+      aiUI.busy = false;
+      if (!r.ok) { aiUI.err = r.code === 'bad_key' ? 'Anthropic didn’t accept that key. Copy it again from the console.' : r.code === 'billing' ? 'The key works, but the account has no credit. Add credit under Billing in the console, then try again.' : r.code === 'offline' ? 'Couldn’t reach Anthropic. Check your internet connection.' : r.code === 'rate_limited' ? 'Too many requests. Wait a minute and try again.' : 'Couldn’t check the key right now. Try again in a moment.'; renderDash(); return; }
+      VPAI.setKey(k); aiUI = { open: false, busy: false, err: '', ok: 'Key checked and working.' }; toast('AI coach is on'); connectAI(); return;
+    }
+  });
+
   /* ---------------- save, sync and backup ---------------- */
   let bk = { open: '', code: '', pending: null, err: '' };
   function workoutsDone(st) { return Object.keys(st.done || {}).length + Object.values(st.store || {}).reduce((n, x) => n + Object.keys((x && x.done) || {}).length, 0); }
@@ -470,6 +508,7 @@
         </div>
       </div>
       ${syncCard()}
+      ${aiCard()}
       <div class="card">
         <div class="sect-h"><h3>Program settings</h3></div>
         <div class="settings">
@@ -983,18 +1022,22 @@
 
   /* ---------------- AI coach (asks Claude when opened inside Claude) ---------------- */
   const coachEl = $('#coach'), coachLog = $('#co-log'), coachIn = $('#co-in'), coachSend = $('#co-send'), coachFab = $('#co-fab');
-  let sample = null, coachState = (window.claude && typeof claude.use === 'function') ? 'wait' : 'off';
+  const inClaude = !!(window.claude && typeof claude.use === 'function');
+  let sample = null, coachState = inClaude || (window.VPAI && VPAI.hasKey()) ? 'wait' : 'off';
   let coachToolsOk = false, chat = [], coachFocus = null, coachBusy = null, coachLastFocus = null;
   try { const c = JSON.parse(localStorage.getItem('vpro.chat') || 'null'); if (Array.isArray(c)) chat = c.slice(-30); } catch (e) { }
   const saveChat = () => { try { localStorage.setItem('vpro.chat', JSON.stringify(chat.slice(-30))); } catch (e) { } };
-  (async () => {
-    if (coachState === 'off') return paintCoach();
-    try { sample = await claude.use('sample'); } catch (e) { sample = null; }
+  async function connectAI() {
+    sample = null; coachToolsOk = false;
+    if (inClaude) { try { sample = await claude.use('sample'); } catch (e) { sample = null; } }
+    else if (window.VPAI && VPAI.hasKey()) { try { sample = await VPAI.make(); } catch (e) { sample = null; } }
     if (sample) { try { const lim = await sample.limits(); coachToolsOk = !!(lim && lim.tools); } catch (e) { coachToolsOk = false; } }
     coachState = sample ? 'on' : 'off';
-    document.body.classList.toggle('has-coach', !!sample);
-    paintCoach();
-  })();
+    // outside Claude the coach buttons stay visible, so the athlete can find the setup
+    document.body.classList.toggle('has-coach', !!sample || !inClaude);
+    paintCoach(); const o = document.getElementById('ob'); if (view === 'dashboard' && !(o && o.classList.contains('on'))) renderDash();
+  }
+  Promise.resolve().then(connectAI); // after the rest of the app has set up
 
   const exList = () => Object.keys(EX).map(k => k + ' = ' + EX[k].n).join('; ');
   function dayPlan(w, d) {
@@ -1060,7 +1103,8 @@ Answer the athlete's questions about exercises, form, which weight to use, sets,
     const f = coachFocus && EX[coachFocus.ex] ? coachFocus : null;
     $('#co-about').innerHTML = f ? `<span class="chip o">About: ${esc(EX[f.ex].n)}${f.w ? ' · Week ' + f.w : ''}</span><button type="button" class="btn sm ghost" data-act="co-unfocus">Ask about anything</button>` : '';
     let h = '';
-    if (coachState === 'off') h = `<div class="co-note"><b>The coach isn't available here.</b><p>It runs on Claude, so it works when you open VERTICAL PRO through your Claude link while signed in. Everything else in the app works normally.</p></div>`;
+    if (coachState === 'off') h = inClaude ? `<div class="co-note"><b>The coach isn't available right now.</b><p>Claude isn't allowed for this app at the moment. Everything else works normally.</p></div>`
+      : `<div class="co-note"><b>Turn on your AI coach</b><p>Add your Anthropic API key once on this device, and the coach and AI plan design work right here. It takes about two minutes.</p><button type="button" class="btn pri sm" data-act="ai-setup">Set up the AI coach</button></div>`;
     else {
       if (!chat.length) h += `<div class="co-msg bot"><p>Hi${S.name ? ' ' + esc(S.name) : ''}! I'm your VERTICAL PRO coach. Ask me about any exercise, your form, or what weight to use. I can see your program, this week's suggested weights and your strength profile.</p></div>`;
       h += chat.map((m, k) => `<div class="co-msg ${m.role === 'user' ? 'me' : 'bot'}${m.err ? ' err' : ''}"${k === chat.length - 1 && coachBusy && m.role === 'assistant' ? ' id="co-live"' : ''}>${m.role === 'user' ? '<p>' + esc(m.content) + '</p>' : (m.content ? fmtAnswer(m.content) : '<p class="mut">Thinking…</p>')}</div>`).join('');
@@ -1071,7 +1115,7 @@ Answer the athlete's questions about exercises, form, which weight to use, sets,
     const off = coachState !== 'on';
     coachIn.disabled = off; coachSend.disabled = off && !coachBusy;
     coachSend.textContent = coachBusy ? 'Stop' : 'Send';
-    coachIn.placeholder = coachState === 'wait' ? 'Connecting to Claude…' : off ? 'Coach unavailable here' : 'Ask the coach…';
+    coachIn.placeholder = coachState === 'wait' ? 'Connecting…' : off ? (inClaude ? 'Coach unavailable' : 'Add your API key to ask the coach') : 'Ask the coach…';
     coachLog.scrollTop = coachLog.scrollHeight;
   }
   function openCoach(focus) {
@@ -1080,6 +1124,15 @@ Answer the athlete's questions about exercises, form, which weight to use, sets,
     coachEl.classList.add('on'); coachEl.setAttribute('aria-hidden', 'false');
     paintCoach();
     setTimeout(() => { if (!coachIn.disabled && matchMedia('(pointer:fine)').matches) coachIn.focus(); else $('#co-x').focus(); }, 60);
+  }
+  function aiErrMsg(c) {
+    return c === 'rate_limited' ? (inClaude ? 'You’ve hit the limit for coach questions for now. Try again in a little while.' : 'Too many requests right now. Wait a minute and try again.')
+      : c === 'bad_key' ? 'Your API key didn’t work. Check it in AI coach settings on the dashboard.'
+        : c === 'billing' ? 'Your Anthropic account is out of credit. Add credit at console.anthropic.com, then try again.'
+          : c === 'refused' ? 'The coach can’t help with that one. Try asking a different way.'
+            : c === 'overloaded' ? 'The AI is busy right now. Try again in a moment.'
+              : c === 'offline' ? 'You look offline. The coach needs an internet connection.'
+                : 'Something went wrong reaching the coach. Please try again.';
   }
   function closeCoach() { coachEl.classList.remove('on'); coachEl.setAttribute('aria-hidden', 'true'); if (coachLastFocus && coachLastFocus.focus) coachLastFocus.focus(); }
   async function askCoach(q) {
@@ -1102,7 +1155,7 @@ Answer the athlete's questions about exercises, form, which weight to use, sets,
       const c = err && err.code;
       if (c === 'not_granted') { sample = null; coachState = 'off'; document.body.classList.remove('has-coach'); chat.splice(-2, 2); }
       else if (coachBusy && coachBusy.signal.aborted) { reply.content = (reply.content ? reply.content + '\n\n' : '') + '(Stopped)'; }
-      else { const msg = c === 'rate_limited' ? 'You’ve hit the limit for coach questions for now. Try again in a little while.' : 'Something went wrong reaching the coach. Please try again.'; if (err && err.text) reply.content = err.text + '\n\n(' + msg + ')'; else { reply.content = msg; reply.err = true; } }
+      else { const msg = aiErrMsg(c); if (err && err.text) reply.content = err.text + '\n\n(' + msg + ')'; else { reply.content = msg; reply.err = true; } }
     }
     coachBusy = null; saveChat(); paintCoach();
     if (matchMedia('(pointer:fine)').matches && !coachIn.disabled) coachIn.focus();
@@ -1262,6 +1315,7 @@ Rest is in seconds. Reps is text such as "5", "6 per leg", "30 sec" or "15 yd".`
         if (c === 'not_granted' || c === 'sampling_disabled') ob.note = 'Claude wasn\u2019t allowed for this app, so the built-in plan builder made this plan.';
         else if (c === 'cancelled') ob.note = '';
         else if (c === 'rate_limited') ob.note = 'You\u2019ve hit your Claude usage limit for now, so the built-in plan builder made this plan. You can build it again with AI later.';
+        else if (c === 'bad_key' || c === 'billing' || c === 'offline') ob.note = aiErrMsg(c).replace(/\.$/, '') + '. The built-in plan builder made this plan for now.';
         else ob.note = 'The AI coach couldn\u2019t be reached, so the built-in plan builder made this plan.';
       }
       obGen = null;

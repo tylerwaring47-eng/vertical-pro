@@ -10,10 +10,11 @@ A training app for athletes. Pick your sports, positions and goals, and it build
 
 After the first visit it works offline.
 
-## Your progress
-On this site, progress is saved on the device you use. To move it to another phone, or to keep a copy, go to the dashboard and use **Save and sync → Copy backup code**, then **Restore from backup** on the other device.
+## AI coach and AI-designed plans
+These run on Claude. To turn them on, open **AI coach** on the dashboard and paste your own Anthropic API key (from console.anthropic.com → API keys, after adding a little credit under Billing). The key is stored only in your phone's browser. It is never in backups and is only sent to Anthropic. A coach question costs about 1–3 cents; building a plan about 5–15 cents. Without a key, plans come from the built-in plan builder and everything else still works.
 
-The AI coach chat and AI plan design only work when the app is opened from its Claude link. Here, plans are made by the built-in plan builder.
+## Your progress
+Progress is saved in the browser on the device you use. To move it to another phone, or to keep a copy, go to the dashboard and use **Save and sync → Copy backup code**, then **Restore from backup** on the other device.
 
 ## Files
 Plain HTML, CSS and JavaScript with no build step: `index.html`, `js/`, `icons/`, `manifest.webmanifest`, and `sw.js` (offline support).
