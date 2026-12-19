@@ -1,0 +1,22 @@
+{
+  "name": "VERTICAL PRO – The Ultimate Sports Training",
+  "short_name": "Vertical Pro",
+  "description": "The ultimate sports training app: personalized plans for your sports and goals, a workout calendar, animated exercise demos, workout mode with rest timer, an AI coach, and progress tracking.",
+  "start_url": "./index.html#dashboard",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07101f",
+  "theme_color": "#07101f",
+  "categories": ["sports", "health", "fitness"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Start Workout", "url": "./index.html#workout" },
+    { "name": "Workout Calendar", "url": "./index.html#calendar" }
+  ]
+}
